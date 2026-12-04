@@ -84,7 +84,11 @@ document.getElementById('next').onclick = () => go(current + 1);
 document.getElementById('prev').onclick = () => go(current - 1);
 bar.oninput = () => go(+bar.value, false);
 // 紙面の左側を押すと次、右側を押すと前
-book.addEventListener('click', e => go(current + (e.clientX < innerWidth / 2 ? 1 : -1)));
+// 指で拡大している間は、押してもページを送らない
+book.addEventListener('click', e => {
+  if (window.visualViewport && visualViewport.scale > 1.05) return;
+  go(current + (e.clientX < innerWidth / 2 ? 1 : -1));
+});
 addEventListener('keydown', e => {
   const step = { ArrowLeft: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowRight: -1, ArrowUp: -1, PageUp: -1 }[e.key];
   if (step) { e.preventDefault(); go(current + step); }
