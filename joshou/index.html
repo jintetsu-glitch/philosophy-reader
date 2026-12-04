@@ -23,6 +23,17 @@
   .spread .page:first-child { box-shadow: inset 14px 0 18px -14px rgba(0,0,0,.35); }
   .page img { display: block; width: 100%; height: 100%; mix-blend-mode: multiply; user-select: none; -webkit-user-drag: none; }
   .blank { visibility: hidden; }
+  .page.fig { position: relative; cursor: zoom-in; }
+  .page.fig::after { content: "タップで大きく表示"; position: absolute; right: 4%; top: 1.2%; padding: 2px 8px; border-radius: 10px;
+                     background: rgba(43,41,38,.78); color: #fff; font-size: 11px; direction: ltr; white-space: nowrap; pointer-events: none; }
+  /* 図だけの全画面表示（横向きの図を正しい向きで） */
+  #full { position: fixed; inset: 0; z-index: 10; background: #fff; display: flex; flex-direction: column; }
+  #full[hidden] { display: none; }
+  #stage { flex: 1; min-height: 0; overflow: auto; display: flex; cursor: zoom-in; }
+  #stage img { display: block; margin: auto; flex: none; user-select: none; }
+  #stage.zoom { cursor: zoom-out; }
+  @media (orientation: landscape) { .hint { visibility: hidden; } }
+  #tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #2b2926; padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); }
   footer { display: flex; align-items: center; gap: 12px; padding: 8px 14px calc(10px + env(safe-area-inset-bottom)); }
   button { background: transparent; color: inherit; border: 1px solid #77716a; border-radius: 6px; padding: 7px 14px; font: inherit; cursor: pointer; }
   button:disabled { opacity: .3; cursor: default; }
@@ -37,8 +48,13 @@
   <input id="bar" type="range" min="0" value="0" aria-label="ページ位置">
   <button id="prev">前 →</button>
 </footer>
+<div id="full" hidden>
+  <div id="stage"><img id="fimg" alt="図"></div>
+  <div id="tools"><button id="zoom">拡大</button><span class="hint">横向きにすると大きく見えます</span><button id="close">閉じる</button></div>
+</div>
 <script>
-const TOTAL = 20;
+const TOTAL = 21;
+const FIGS = [];   // 図・表のページ（正しい向きの画像が figs/ にある）
 const book = document.getElementById('book'), bar = document.getElementById('bar'), count = document.getElementById('count');
 let views = [], spread = null, current = 0, page = 1;
 
@@ -55,7 +71,7 @@ function build() {
     for (let p = 1; p <= TOTAL; p++) views.push([p]);
   }
   book.innerHTML = views.map(v => '<section class="view' + (spread ? ' spread' : '') + '">' + v.map(p => p
-    ? '<div class="page"><img loading="lazy" src="pages/' + String(p).padStart(3, '0') + '.png" alt="' + p + 'ページ"></div>'
+    ? '<div class="page' + (FIGS.includes(p) ? ' fig" data-fig="' + p : '') + '"><img loading="lazy" src="pages/' + String(p).padStart(3, '0') + '.png" alt="' + p + 'ページ"></div>'
     : '<div class="page blank"></div>').join('') + '</section>').join('');
   bar.max = views.length - 1;
   go(views.findIndex(v => v.includes(page)), false);
@@ -68,7 +84,7 @@ function show(i) {
   bar.value = i;
   document.getElementById('prev').disabled = i === 0;
   document.getElementById('next').disabled = i === views.length - 1;
-  location.hash = 'p' + page;
+  history.replaceState(history.state, '', '#p' + page);
 }
 function go(i, smooth = true) {
   i = Math.max(0, Math.min(views.length - 1, i));
@@ -84,8 +100,47 @@ document.getElementById('next').onclick = () => go(current + 1);
 document.getElementById('prev').onclick = () => go(current - 1);
 bar.oninput = () => go(+bar.value, false);
 // 紙面の左側を押すと次、右側を押すと前
-book.addEventListener('click', e => go(current + (e.clientX < innerWidth / 2 ? 1 : -1)));
+// 指で拡大している間は、押してもページを送らない
+book.addEventListener('click', e => {
+  if (window.visualViewport && visualViewport.scale > 1.05) return;
+  const fig = e.target.closest('.fig');
+  if (fig) return openFig(+fig.dataset.fig);
+  go(current + (e.clientX < innerWidth / 2 ? 1 : -1));
+});
+// 図の全画面表示。画面全体に収める「全体」と、スクロールして読む「拡大」を切り替える
+const full = document.getElementById('full'), stage = document.getElementById('stage'), fimg = document.getElementById('fimg');
+let zoomed = false;
+function fit(cx = .5, cy = .5) {
+  if (full.hidden || !fimg.naturalWidth) return;
+  const k = Math.min(stage.clientWidth / fimg.naturalWidth, stage.clientHeight / fimg.naturalHeight);
+  const z = zoomed ? Math.max(k * 2, Math.min(900, fimg.naturalWidth) / fimg.naturalWidth) : k;
+  fimg.style.width = fimg.naturalWidth * z + 'px';
+  fimg.style.height = fimg.naturalHeight * z + 'px';
+  stage.classList.toggle('zoom', zoomed);
+  document.getElementById('zoom').textContent = zoomed ? '全体' : '拡大';
+  stage.scrollLeft = fimg.offsetWidth * cx - stage.clientWidth / 2;
+  stage.scrollTop = fimg.offsetHeight * cy - stage.clientHeight / 2;
+}
+function openFig(p) {
+  zoomed = false; full.hidden = false;
+  fimg.removeAttribute('style');
+  fimg.onload = () => fit();
+  fimg.src = 'figs/' + String(p).padStart(3, '0') + '.png';
+  if (fimg.complete) fit();
+  history.pushState({ fig: p }, '');
+}
+const closeFig = () => history.back();
+addEventListener('popstate', () => { full.hidden = true; });
+document.getElementById('close').onclick = closeFig;
+document.getElementById('zoom').onclick = () => { zoomed = !zoomed; fit(); };
+fimg.onclick = e => {
+  if (window.visualViewport && visualViewport.scale > 1.05) return;
+  const r = fimg.getBoundingClientRect();
+  zoomed = !zoomed; fit((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+};
+addEventListener('resize', () => fit());
 addEventListener('keydown', e => {
+  if (!full.hidden) { if (e.key === 'Escape') closeFig(); return; }
   const step = { ArrowLeft: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowRight: -1, ArrowUp: -1, PageUp: -1 }[e.key];
   if (step) { e.preventDefault(); go(current + step); }
 });
